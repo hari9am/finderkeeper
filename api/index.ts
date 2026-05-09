@@ -12,13 +12,16 @@ async function getInitializedApp() {
       // Set Vercel flag BEFORE importing so server/index.ts skips listen()
       process.env.VERCEL = 'true';
 
-      // Import server source directly — Vercel Node builder will bundle it
-      const mod: any = await import('../server/index.ts');
+      // Import the pre-built server bundle (created by scripts/build-vercel.js)
+      const mod: any = await import('../dist/server.js');
       const app = mod.default;
 
-      // Wait for initialization (MongoDB, routes, static files) — capped at ~6s inside server/index.ts
+      // Wait for initialization (MongoDB, routes) — capped at ~6s inside server/index.ts
       if (mod.appReady && typeof mod.appReady.then === 'function') {
-        await mod.appReady;
+        await Promise.race([
+          mod.appReady,
+          new Promise((resolve) => setTimeout(resolve, 7000))
+        ]);
       }
 
       initializedApp = app;
