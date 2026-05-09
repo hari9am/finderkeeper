@@ -25,9 +25,9 @@ export async function connectToMongoDB() {
       authSource: 'admin',
       retryWrites: true,
       w: 'majority',
-      serverSelectionTimeoutMS: 8000,
-      connectTimeoutMS: 8000,
-      socketTimeoutMS: 8000
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000,
+      socketTimeoutMS: 5000
     };
 
     await mongoose.connect(MONGODB_URI, connectionOptions);

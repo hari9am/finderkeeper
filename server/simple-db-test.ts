@@ -22,6 +22,9 @@ async function simpleConnectionTest() {
     
     // Get database info
     const db = mongoose.connection.db;
+    if (!db) {
+      throw new Error('❌ Failed to retrieve database object after connection');
+    }
     const dbName = db.databaseName;
     console.log(`📊 Database: ${dbName}`);
     

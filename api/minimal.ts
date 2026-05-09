@@ -73,33 +73,47 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           return res.status(400).json({ message: 'Missing boundary' });
         }
 
-        // Get raw body - Vercel may pre-buffer it into req.body
-        const getRawBody = (): Buffer => {
-          if (Buffer.isBuffer(req.body)) return req.body;
-          if (typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
-          // Fallback: read from stream
-          const chunks: Buffer[] = [];
-          req.on('data', (chunk: Buffer) => chunks.push(chunk));
-          return Buffer.concat(chunks); // may be empty if stream already consumed
-        };
+        // Debug body state
+        console.log('[UPLOAD] req.body type:', typeof req.body, 'isBuffer:', Buffer.isBuffer(req.body));
+        if (req.body) console.log('[UPLOAD] req.body length:', req.body.length || req.body.byteLength || 'n/a');
+        console.log('[UPLOAD] req.readable:', req.readable);
 
         // Use a promise to read stream if needed
         const readBody = (): Promise<Buffer> => {
-          if (Buffer.isBuffer(req.body) || typeof req.body === 'string') {
-            return Promise.resolve(Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body, 'utf8'));
+          if (Buffer.isBuffer(req.body)) {
+            console.log('[UPLOAD] Using pre-buffered body');
+            return Promise.resolve(req.body);
+          }
+          if (typeof req.body === 'string') {
+            console.log('[UPLOAD] Using pre-buffered string body');
+            return Promise.resolve(Buffer.from(req.body, 'utf8'));
+          }
+          if (!req.readable) {
+            console.log('[UPLOAD] Stream not readable, returning empty');
+            return Promise.resolve(Buffer.alloc(0));
           }
           return new Promise((resolve, reject) => {
             const chunks: Buffer[] = [];
-            req.on('data', (chunk: Buffer) => chunks.push(chunk));
-            req.on('end', () => resolve(Buffer.concat(chunks)));
+            req.on('data', (chunk: Buffer) => {
+              console.log('[UPLOAD] Got chunk, size:', chunk.length);
+              chunks.push(chunk);
+            });
+            req.on('end', () => {
+              console.log('[UPLOAD] Stream ended, total chunks:', chunks.length);
+              resolve(Buffer.concat(chunks));
+            });
             req.on('error', reject);
             // If stream is already ended, 'end' won't fire
-            setTimeout(() => resolve(Buffer.concat(chunks)), 100);
+            setTimeout(() => {
+              console.log('[UPLOAD] Timeout fallback, chunks:', chunks.length);
+              resolve(Buffer.concat(chunks));
+            }, 500);
           });
         };
 
         readBody().then((body) => {
           try {
+            console.log('[UPLOAD] Final body length:', body.length);
             if (body.length === 0) {
               return res.status(400).json({ message: 'Empty body - stream may have been consumed' });
             }

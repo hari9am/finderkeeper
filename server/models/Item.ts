@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export interface IItem extends Document {
+export interface IItem extends Document<string> {
   _id: string;
   userId: string;
   title: string;

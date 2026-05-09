@@ -8,14 +8,14 @@
   },
   "scripts": {
     "dev": "cross-env NODE_ENV=development tsx server/index.ts",
-    "build": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist --external:@rollup/*",
-    "build:vercel": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist --external:@rollup/*",
+    "build": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist --external:@rollup/* --external:vite --external:./vite",
+    "build:vercel": "node scripts/build-vercel.js",
     "start": "cross-env NODE_ENV=production node dist/index.js",
     "check": "tsc",
     "db:push": "tsx server/test-db.ts",
     "db:init": "tsx server/init-collections.ts",
     "db:test": "tsx server/simple-db-test.ts",
-    "vercel-build": "npm run build:vercel"
+    "vercel-build": "node scripts/build-vercel.js"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

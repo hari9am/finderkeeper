@@ -38,11 +38,13 @@ async function initializeCollections() {
         
         try {
           // Create a dummy document and immediately delete it
-          const dummy = await collection.model.create({});
-          await collection.model.findByIdAndDelete(dummy._id);
+          const model = collection.model as any;
+          const dummy = await model.create({});
+          await model.findByIdAndDelete(dummy._id);
           console.log(`  ✅ ${collection.name}: Collection created`);
         } catch (createError) {
-          console.log(`  ⚠️ ${collection.name}: ${createError.message}`);
+          const errorMessage = createError instanceof Error ? createError.message : String(createError);
+          console.log(`  ⚠️ ${collection.name}: ${errorMessage}`);
         }
       }
     }

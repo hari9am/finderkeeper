@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export interface IMessage extends Document {
+export interface IMessage extends Document<string> {
   _id: string;
   senderId: string;
   receiverId: string;

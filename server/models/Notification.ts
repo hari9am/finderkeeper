@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export interface INotification extends Document {
+export interface INotification extends Document<string> {
   _id: string;
   userId: string;
   type: string;

@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export interface ISession extends Document {
+export interface ISession extends Document<string> {
   _id: string;
   userId: string;
   sessionData: any;
