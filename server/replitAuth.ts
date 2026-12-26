@@ -5,8 +5,8 @@ import passport from "passport";
 import session from "express-session";
 import type { Express, RequestHandler } from "express";
 import memoize from "memoizee";
-import MongoDBStore from "connect-mongodb-session";
 import { storage } from "./mongoStorage";
+import { mongoose } from "./mongodb";
 
 const getIssuer = memoize(
   async () => {
@@ -21,23 +21,42 @@ const clientsByDomain = new Map<string, Client>();
 
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
-  const MongoStore = MongoDBStore(session);
-  const sessionStore = new MongoStore(
-    {
-      uri: process.env.MONGODB_URI?.trim()!,
-      databaseName: 'finderskeepers',
-      collection: 'sessions',
-      expires: sessionTtl,
+
+  let store: session.Store;
+
+  // Use mongoose-based session store to reuse the existing mongoose connection
+  // This avoids the "Topology is closed" error from connect-mongodb-session
+  // creating its own separate connection that dies between serverless invocations.
+  if (process.env.MONGODB_URI) {
+    try {
+      // Dynamically require connect-mongo which uses mongoose's existing connection
+      const MongoStore = require('connect-mongo');
+      store = MongoStore.create({
+        client: mongoose.connection.getClient(),
+        dbName: 'finderskeepers',
+        collectionName: 'sessions',
+        ttl: sessionTtl / 1000,
+        autoRemove: 'native',
+      });
+      console.log('✅ Session store: connect-mongo (reuses mongoose connection)');
+    } catch (e) {
+      console.warn('⚠️ connect-mongo not available, falling back to memory store');
+      const MemoryStore = require('memorystore')(session);
+      store = new MemoryStore({ checkPeriod: sessionTtl });
     }
-  );
+  } else {
+    const MemoryStore = require('memorystore')(session);
+    store = new MemoryStore({ checkPeriod: sessionTtl });
+    console.log('✅ Session store: memory (no MONGODB_URI)');
+  }
+
   return session({
     secret: process.env.SESSION_SECRET!,
-    store: sessionStore,
+    store,
     resave: false,
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      // secure/sameSite must be relaxed for local http dev; Vercel/prod uses HTTPS
       secure: process.env.NODE_ENV === "production" && !process.env.ALLOW_DEV_AUTH,
       sameSite: process.env.NODE_ENV === "production" && !process.env.ALLOW_DEV_AUTH ? "none" : "lax",
       maxAge: sessionTtl,
