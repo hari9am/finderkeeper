@@ -4,7 +4,9 @@ dotenv.config();
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { log } from "./utils";
-import { connectToMongoDB } from "./mongodb";
+import { connectToMongoDB, ensureMongoConnected } from "./mongodb";
+
+export { ensureMongoConnected };
 
 const app = express();
 

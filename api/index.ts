@@ -35,6 +35,13 @@ async function getInitializedApp() {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const app = await getInitializedApp();
+
+    // Ensure MongoDB is connected on every request (handles topology closed in warm containers)
+    try {
+      const { ensureMongoConnected } = await import('../dist/server.js') as any;
+      if (typeof ensureMongoConnected === 'function') await ensureMongoConnected();
+    } catch {}
+
     return app(req, res);
   } catch (error) {
     console.error('Serverless function error:', error);
