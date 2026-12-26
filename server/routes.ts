@@ -174,102 +174,95 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Google Login via OIDC (optional; requires GOOGLE_CLIENT_ID/SECRET)
+  // Strategy is initialized lazily on first request to avoid blocking cold start.
   if (process.env.GOOGLE_CLIENT_ID) {
-    try {
-      console.log("🔍 Discovering Google OIDC issuer...");
-      const googleIssuer = await Promise.race([
-        Issuer.discover("https://accounts.google.com"),
-        new Promise((_, reject) => 
-          setTimeout(() => reject(new Error("Google OIDC discovery timeout")), 10000)
-        )
-      ]) as any;
     const port = parseInt(process.env.PORT || "5000", 10);
-    const redirectUris: string[] = [];
     const baseOrigin = process.env.PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL;
-    if (baseOrigin) {
-      redirectUris.push(`${baseOrigin}/api/callback/google`);
-    }
-    // Add common local dev hosts to avoid mismatches
-    redirectUris.push(
-      `http://localhost:${port}/api/callback/google`,
-      `http://127.0.0.1:${port}/api/callback/google`
-    );
+    const redirectUri = `${baseOrigin || `http://localhost:${port}`}/api/callback/google`;
 
-    const googleClient = new googleIssuer.Client({
-      client_id: process.env.GOOGLE_CLIENT_ID!,
-      client_secret: process.env.GOOGLE_CLIENT_SECRET,
-      redirect_uris: redirectUris,
-      response_types: ["code"],
-      token_endpoint_auth_method: "client_secret_post",
+    const extractNameFromEmail = (email?: string): string | undefined => {
+      if (!email) return undefined;
+      const localPart = email.split('@')[0];
+      const namePart = localPart.replace(/[0-9]/g, '').split(/[._-]/)[0];
+      if (!namePart) return undefined;
+      return namePart.charAt(0).toUpperCase() + namePart.slice(1).toLowerCase();
+    };
+
+    // Lazy init — discover OIDC and register strategy on first login attempt
+    let googleReady = false;
+    let googleError: string | null = null;
+
+    const initGoogleStrategy = async () => {
+      if (googleReady) return true;
+      if (googleError) return false;
+      try {
+        console.log("🔍 Discovering Google OIDC issuer (lazy)...");
+        const googleIssuer = await Issuer.discover("https://accounts.google.com") as any;
+        const redirectUris = [redirectUri];
+        if (!redirectUri.includes("localhost")) {
+          redirectUris.push(`http://localhost:${port}/api/callback/google`);
+        }
+        const googleClient = new googleIssuer.Client({
+          client_id: process.env.GOOGLE_CLIENT_ID!,
+          client_secret: process.env.GOOGLE_CLIENT_SECRET,
+          redirect_uris: redirectUris,
+          response_types: ["code"],
+          token_endpoint_auth_method: "client_secret_post",
+        });
+        const googleStrategy = new Strategy(
+          { client: googleClient, params: { scope: "openid email profile", redirect_uri: redirectUri } },
+          async (tokens: TokenSet, userinfo: any, verified: passport.AuthenticateCallback) => {
+            const user = {} as any;
+            const extractedName = extractNameFromEmail(userinfo.email);
+            try {
+              await storage.upsertUser({
+                id: userinfo.sub,
+                email: userinfo.email,
+                firstName: userinfo.given_name || extractedName,
+                lastName: userinfo.family_name,
+                profileImageUrl: userinfo.picture,
+              });
+            } catch {}
+            (user as any).claims = userinfo;
+            (user as any).access_token = tokens.access_token;
+            (user as any).refresh_token = tokens.refresh_token;
+            (user as any).expires_at = tokens.expires_at ?? userinfo?.exp;
+            verified(null, user);
+          }
+        );
+        passport.use("google", googleStrategy);
+        googleReady = true;
+        console.log("✅ Google OIDC configured successfully (lazy)");
+        return true;
+      } catch (err) {
+        googleError = err instanceof Error ? err.message : String(err);
+        console.warn("⚠️ Failed to configure Google OIDC:", googleError);
+        return false;
+      }
+    };
+
+    app.get("/api/login/google", async (req: any, res: any, next: any) => {
+      const ok = await initGoogleStrategy();
+      if (!ok) return res.status(503).json({ message: "Google login unavailable: " + googleError });
+      const auth = passport.authenticate("google", {
+        prompt: "select_account",
+        scope: "openid email profile",
+      });
+      // Save session before redirect so OIDC state/nonce is persisted
+      const originalRedirect = res.redirect.bind(res);
+      res.redirect = (url: string) => { req.session.save(() => originalRedirect(url)); };
+      auth(req, res, next);
     });
 
-    const googleStrategy = new Strategy(
-      {
-        client: googleClient,
-        params: {
-          scope: "openid email profile",
-          // Explicitly set redirect_uri so Google receives it on the auth request
-          redirect_uri: `${baseOrigin || `http://localhost:${port}`}/api/callback/google`,
-        },
-      },
-      async (tokens: TokenSet, userinfo: any, verified: passport.AuthenticateCallback) => {
-        const user = {} as any;
-        // Extract name from email if given_name not provided
-        const extractNameFromEmail = (email?: string): string | undefined => {
-          if (!email) return undefined;
-          const localPart = email.split('@')[0];
-          const namePart = localPart.replace(/[0-9]/g, '').split(/[._-]/)[0];
-          if (!namePart) return undefined;
-          return namePart.charAt(0).toUpperCase() + namePart.slice(1).toLowerCase();
-        };
-        
-        const extractedName = extractNameFromEmail(userinfo.email);
-        
-        // Reuse storage to upsert user keyed by email
-        try {
-          await storage.upsertUser({
-            id: userinfo.sub,
-            email: userinfo.email,
-            firstName: userinfo.given_name || extractedName,
-            lastName: userinfo.family_name,
-            profileImageUrl: userinfo.picture,
-          });
-        } catch {}
-        (user as any).claims = userinfo;
-        (user as any).access_token = tokens.access_token;
-        (user as any).refresh_token = tokens.refresh_token;
-        (user as any).expires_at = tokens.expires_at ?? userinfo?.exp;
-        verified(null, user);
-      }
-    );
-    passport.use("google", googleStrategy);
-
-    app.get(
-      "/api/login/google",
-      (req: any, res: any, next: any) => {
-        // Force session save before redirect so the OIDC state/nonce
-        // is persisted to MongoDB before Google redirects back.
-        const auth = passport.authenticate("google", {
-          prompt: "select_account",
-          scope: "openid email profile",
-        });
-        // Monkey-patch res.redirect to save session first
-        const originalRedirect = res.redirect.bind(res);
-        res.redirect = (url: string) => {
-          req.session.save(() => originalRedirect(url));
-        };
-        auth(req, res, next);
-      }
-    );
-    app.get("/api/callback/google", (req, res, next) => {
-      passport.authenticate("google", (err: any, user: any, info: any) => {
+    app.get("/api/callback/google", async (req: any, res: any, next: any) => {
+      const ok = await initGoogleStrategy();
+      if (!ok) return res.status(503).json({ message: "Google login unavailable" });
+      passport.authenticate("google", (err: any, user: any) => {
         if (err) {
           console.error("google callback error", err);
           return res.status(500).send("Google login failed");
         }
-        if (!user) {
-          return res.redirect("/");
-        }
+        if (!user) return res.redirect("/");
         req.logIn(user, (e: any) => {
           if (e) {
             console.error("google login session error", e);
@@ -279,12 +272,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       })(req, res, next);
     });
-    
-    console.log("✅ Google OIDC configured successfully");
-    } catch (error) {
-      console.warn("⚠️ Failed to configure Google OIDC:", error instanceof Error ? error.message : String(error));
-      console.log("🔄 Continuing without Google authentication...");
-    }
   }
 
   // Public Items API (no login required)
