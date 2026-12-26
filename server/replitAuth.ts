@@ -37,9 +37,9 @@ export function getSession() {
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      // Secure required for SameSite=None; Vercel always uses HTTPS
-      secure: true,
-      sameSite: "none",
+      // secure/sameSite must be relaxed for local http dev; Vercel/prod uses HTTPS
+      secure: process.env.NODE_ENV === "production" && !process.env.ALLOW_DEV_AUTH,
+      sameSite: process.env.NODE_ENV === "production" && !process.env.ALLOW_DEV_AUTH ? "none" : "lax",
       maxAge: sessionTtl,
     },
   });

@@ -246,10 +246,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     app.get(
       "/api/login/google",
-      passport.authenticate("google", {
-        prompt: "select_account",
-        scope: "openid email profile",
-      })
+      (req: any, res: any, next: any) => {
+        // Force session save before redirect so the OIDC state/nonce
+        // is persisted to MongoDB before Google redirects back.
+        const auth = passport.authenticate("google", {
+          prompt: "select_account",
+          scope: "openid email profile",
+        });
+        // Monkey-patch res.redirect to save session first
+        const originalRedirect = res.redirect.bind(res);
+        res.redirect = (url: string) => {
+          req.session.save(() => originalRedirect(url));
+        };
+        auth(req, res, next);
+      }
     );
     app.get("/api/callback/google", (req, res, next) => {
       passport.authenticate("google", (err: any, user: any, info: any) => {
